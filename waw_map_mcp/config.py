@@ -42,6 +42,7 @@ def files_of(name):
         "csc": in_game("raw", "clientscripts", name + ".csc"),
         "zone": in_game("zone_source", name + ".csv"),
         "patch": in_game("zone_source", name + "_patch.csv"),
+        "str": in_game("raw", "english", "localizedstrings", name + ".str"),
         "bsp": in_game("raw", "maps", name + ".d3dbsp"),
         "ff": in_game("zone", "english", name + ".ff"),
         "patch_ff": in_game("zone", "english", name + "_patch.ff"),

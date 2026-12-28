@@ -2,7 +2,7 @@
 import math
 import os
 
-from . import geometry as geo
+from . import geometry as geo, wallbuy
 from .config import in_game
 from .mapfile import MapError, MapFile, Entity
 
@@ -218,8 +218,8 @@ def need_free(m, notes, name, side, offset, width):
     u0, u1 = r["mins"][1 - axis], r["maxs"][1 - axis]
     mid, taken = (u0 + u1) / 2, []
     for e in m.entities:
-        for key, what, wide in ON_WALLS:
-            if key in e.get("model") and abs(e.origin[axis] - face) <= 40 and u0 < e.origin[1 - axis] < u1 and r["mins"][2] - 1 <= e.origin[2] < r["maxs"][2]:
+        for key, what, wide in ON_WALLS + (("wmm_buy_", "a wall weapon", 64),):
+            if key in (e.get("wmm_id") if key == "wmm_buy_" else e.get("model")) and e.origin and abs(e.origin[axis] - face) <= 40 and u0 < e.origin[1 - axis] < u1 and r["mins"][2] - 1 <= e.origin[2] < r["maxs"][2]:
                 taken.append((e.origin[1 - axis] - wide / 2, e.origin[1 - axis] + wide / 2, what))
     for d in notes["doors"].values():
         lo, hi = d["box"]
@@ -356,11 +356,19 @@ def wall_weapons():
     return out
 
 
-def add_wall_weapon(m, notes, weapon, name, side, offset=0, height=52):
-    have = wall_weapons()
-    if weapon not in have:
-        raise MapError("Weapons for walls: %s" % ", ".join(have))
-    return at_wall(m, notes, have[weapon], name, side, offset, 1, height, 270, 64)
+def add_wall_weapon(m, notes, weapon, name, side, offset=0, height=52, cost=None, ammo_cost=None, title=None, outline=None):
+    """The game's own prefab when nothing about it is to be different, else one made here."""
+    prefab = wall_weapons().get(weapon)
+    if prefab and cost is None and ammo_cost is None and not title and not outline:
+        at_wall(m, notes, prefab, name, side, offset, 1, height, 270, 64)
+        return {"weapon": weapon, "cost": "the game's own"}
+    p, into = wall_spot(notes, name, side, offset, 1, 64)
+    need_free(m, notes, name, side, offset, 64)
+    r = room(notes, name)
+    if not 20 <= height <= r["maxs"][2] - r["mins"][2] - 20:
+        raise MapError("The height counts from the floor and must stay 20 away from floor and ceiling; 52 is usual.")
+    p[2] += height
+    return wallbuy.add(m, weapon, p, (yaw_of(into) - 270) % 360, prefab, cost, ammo_cost, title, outline)
 
 
 def add_power(m, notes, name, side, offset=0):

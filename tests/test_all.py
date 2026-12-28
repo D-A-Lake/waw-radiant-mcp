@@ -1,6 +1,7 @@
 """Needs neither the game nor the tools: a small stand-in for the game folder is made. python -m unittest discover tests"""
 import json
 import os
+import struct
 import re
 import subprocess
 import sys
@@ -259,6 +260,147 @@ class Maps(Case):
         p = server.Project.open(N)
         self.assertEqual(scripts.write(p, p.load()), [p.files["gsc"]])
         self.assertIn("// mine", read(p.files["gsc"]))
+
+    def gun(self, name, model="gun_model", **more):
+        settings = {"displayName": "", "weaponType": "bullet", "worldModel": model, **more}
+        touch(self.g, "raw", "weapons", "sp", name, text="WEAPONFILE" + "".join("\\%s\\%s" % kv for kv in settings.items()))
+        touch(self.g, "raw", "xmodel", model)
+
+    def test_any_gun_can_be_sold_on_a_wall(self):
+        touch(self.g, "raw", "maps", "_zombiemode_weapons.gsc", text='\tadd_zombie_weapon( "zombie_big", \t&"ZOMBIE_WEAPON_BIG_900", \t\t900,\t"" );\n')
+        touch(self.g, "raw", "english", "localizedstrings", "weapon.str", text='REFERENCE           BIG\nLANG_ENGLISH        "Big Gun"\n')
+        touch(self.g, "raw", "materials", "mtl_anygun_chalk")
+        self.gun("zombie_big", displayName="WEAPON_BIG")
+        self.gun("my_gun")
+        self.do("new_map", map=N)
+        self.do("add_room", map=N, name="r", mins=[0, 0, 0], maxs=[800, 640, 200])
+        self.do("set_start", map=N, room="r")
+        r = self.do("add_wall_weapon", map=N, weapon="zombie_big", room="r", side="e", outline="mtl_anygun_chalk")
+        self.assertEqual((r["name"], r["cost"], r["ammo_cost"]), ("Big Gun", 900, 450))
+        for wrong, why in ((dict(), "give a cost"), (dict(cost=55), "multiple of 10"), (dict(cost=100, outline="own"), "no outline"), (dict(cost=100, title='a"b'), "plain letters")):
+            with self.assertRaisesRegex(MapError, why):
+                server.call("add_wall_weapon", {"map": N, "weapon": "my_gun", "room": "r", "side": "n", **wrong})
+        r = self.do("add_wall_weapon", map=N, weapon="my_gun", room="r", side="n", cost=1500)
+        self.assertEqual((r["name"], r["outline"]), ("My Gun", "gun"))
+        with self.assertRaisesRegex(MapError, "a wall weapon already"):
+            server.call("add_wall_weapon", {"map": N, "weapon": "my_gun", "room": "r", "side": "n", "cost": 10, "offset": 40})
+        p = server.Project.open(N)
+        m = p.load()
+        for e in m.entities:  # everything is inside the room, close to its wall
+            if e.get("wmm_id") == "wmm_buy_1" and e.classname == "trigger_use":
+                lo, hi = geo.bounds(e.brushes[0])
+                self.assertTrue(794 <= lo[0] < hi[0] <= 799 and hi[1] - lo[1] >= 28, (lo, hi))
+        self.assertEqual(scripts.write(p, m), [])
+        gsc, texts = read(p.files["gsc"]), read(p.files["str"])
+        self.assertLess(gsc.index('add_zombie_weapon( "my_gun", &"NAZI_ZOMBIE_UNIT_BUY_2", 1500, "", 0, 750 );'), gsc.index("_zombiemode::main()"))
+        self.assertNotIn('add_zombie_weapon( "zombie_big"', gsc)
+        self.assertGreater(gsc.index('wall_buy( "wmm_buy_1", "zombie_big", 900, 450,'), gsc.index("_zombiemode::main()"))
+        self.assertEqual(gsc.count("{"), gsc.count("}"))
+        self.assertLess(gsc.index("minus_to_player_score( price )"), gsc.index("weapon_give( weapon )"))
+        self.assertIn('"Press & hold &&1 to buy My Gun [Cost: 1500]"', texts)
+        self.assertIn("localize,%s\n" % N, read(p.files["zone"]))
+        self.assertIn("weapon,sp/my_gun\n", read(p.files["zone"]))
+
+    def model(self, name, boxes, bone=None, weighted=False):
+        """A converted model of flat boxes (x0, z0, x1, z1), as the tools write it."""
+        def put(folder, file, data):
+            touch(self.g, "raw", folder, file)
+            with open(os.path.join(self.g, "raw", folder, file), "wb") as f:
+                f.write(data)
+        put("xmodel", name, struct.pack("<HB6f", 25, 0, *[-20] * 3, *[20] * 3) + b"\0\0" + struct.pack("<f", 0) + name.encode() + b"_LOD0\0\0\0\0\0")
+        put("xmodelparts", name + "_LOD0", struct.pack("<3H", 25, 1 if bone else 0, 1) + (struct.pack("<B3f3h", 0, *bone, 0, 0, 0) if bone else b""))
+        n, b = 4 * len(boxes), 1 if bone else 0
+        data = struct.pack("<HHBHHHH", 25, 1, 0, 0, n, 2 * len(boxes), 0 if weighted else n) + (struct.pack("<H", n) if weighted else struct.pack("<HH", b, 0))
+        for x0, z0, x1, z1 in boxes:
+            for x, z in ((x0, z0), (x1, z0), (x1, z1), (x0, z1)):
+                data += bytes(48) + (struct.pack("<BH", 1, b) if weighted else b"") + struct.pack("<3f", x, 0, z) + (bytes(4) if weighted else b"")
+        for i in range(0, n, 4):
+            data += struct.pack("<6H", i, i + 1, i + 2, i, i + 2, i + 3)
+        put("xmodelsurfs", name + "_LOD0", data)
+
+    def template(self):
+        pool = b"unlit\0mp40_chalk\0mp40_chalk_c\0colorMap\0colorTint\0"
+        at = lambda w: 0x60 + pool.index(w + b"\0")
+        head = bytearray(0x60)
+        for spot, word in ((0, b"mp40_chalk"), (4, b"mp40_chalk_c"), (0x34, b"unlit"), (0x40, b"colorMap"), (0x48, b"mp40_chalk_c"), (0x4C, b"colorTint")):
+            struct.pack_into("<I", head, spot, at(word))
+        for folder, data in (("materials", bytes(head) + pool), ("material_properties", b"props")):
+            touch(self.g, "raw", folder, "mp40_chalk")
+            with open(os.path.join(self.g, "raw", folder, "mp40_chalk"), "wb") as f:
+                f.write(data)
+
+    def test_the_shape_of_a_model_is_read(self):
+        from waw_map_mcp import chalk
+        self.model("plain", [(-10, 0, 10, 4)])
+        self.model("on_bone", [(-10, 0, 10, 4)], bone=(5, 0, 2))
+        self.model("weighted", [(-10, 0, 10, 4)], bone=(5, 0, 2), weighted=True)
+        size = lambda m: [(min(v[k] for t in chalk.triangles(m) for v in t), max(v[k] for t in chalk.triangles(m) for v in t)) for k in (0, 2)]
+        self.assertEqual(size("plain"), [(-10, 10), (0, 4)])
+        self.assertEqual(size("on_bone"), [(-5, 15), (2, 6)])
+        self.assertEqual(size("weighted"), [(-5, 15), (2, 6)])
+        with open(os.path.join(self.g, "raw", "xmodelsurfs", "plain_LOD0"), "ab") as f:
+            f.write(b"more")
+        with self.assertRaisesRegex(MapError, "cannot be read"):
+            chalk.triangles("plain")
+
+    def test_an_outline_goes_around_the_gun(self):
+        from waw_map_mcp import chalk
+        # a barrel with a grip and a guard: the hole in the guard is not drawn, the picture is not mirrored
+        self.model("gun", [(-12, 0, 12, 3), (-10, -8, -7, 0), (-7, -4, -1, -3), (-2, -3, -1, 0)])
+        field, half, middle, size, edges = chalk.outline(chalk.triangles("gun"))
+        def at(x, z):
+            return field[int((middle[1] + size[1] / 2 - z) / size[1] * half[1]) * half[0] + int((x - middle[0] + size[0] / 2) / size[0] * half[0])]
+        self.assertEqual(edges, ([-12, -8], [12, 3]))
+        self.assertLess(abs(at(5, 3 + chalk.AWAY)), 0.3)
+        self.assertLess(at(-4, -1.5), -chalk.WIDE)
+        self.assertGreater(at(8, -5), chalk.WIDE)
+        self.assertLess(at(-8.5, -5), 0)
+        alpha, w, h = chalk.draw(field, half, "gun")
+        self.assertEqual((alpha, w, h), chalk.draw(field, half, "gun"))
+        self.assertFalse(any(alpha[:w]) or any(alpha[-w:]) or any(alpha[y * w] or alpha[y * w + w - 1] for y in range(h)))
+        self.assertTrue(0.02 < sum(a > 7 for a in alpha) / (w * h) < 0.3)
+        data = chalk.picture(alpha, w, h)
+        ends = struct.unpack_from("<4I", data, 12)
+        self.assertEqual((ends[0], ends[0] - ends[1], ends[1] - ends[2]), (len(data), w * h, w * h // 4))
+        first = int.from_bytes(data[ends[1]:ends[1] + 8], "little")
+        self.assertEqual([first >> 4 * i & 15 for i in range(16)], [alpha[i // 4 * w + i % 4] for i in range(16)])
+
+    def test_a_gun_without_outline_gets_one_drawn(self):
+        self.template()
+        self.gun("my_gun", model="My_Model")
+        self.model("My_Model", [(-4, 0, 20, 3), (-2, -8, 1, 0)])
+        self.gun("odd_gun", model="odd_model")
+        self.do("new_map", map=N)
+        self.do("add_room", map=N, name="r", mins=[0, 0, 0], maxs=[800, 640, 200])
+        self.do("set_start", map=N, room="r")
+        self.assertEqual(self.do("add_wall_weapon", map=N, weapon="my_gun", room="r", side="n", cost=500)["outline"], "draw")
+        r = self.do("add_wall_weapon", map=N, weapon="odd_gun", room="r", side="e", cost=500)
+        self.assertEqual(r["outline"], "gun")
+        self.assertIn("cannot be read", r["note"])
+        with self.assertRaisesRegex(MapError, "cannot be read"):
+            server.call("add_wall_weapon", {"map": N, "weapon": "odd_gun", "room": "r", "side": "s", "cost": 500, "outline": "draw"})
+        p = server.Project.open(N)
+        m = p.load()
+        gun = next(e for e in m.entities if e.get("targetname") == "wmm_buy_1_gun")
+        self.assertEqual([round(v) for v in gun.origin], [392, 639, 54])  # its middle, not its handle, is at the place
+        files = [os.path.join(self.g, "raw", *f) for f in (("materials", "wmm_my_model_chalk"), ("material_properties", "wmm_my_model_chalk"), ("images", "wmm_my_model_chalk_c.iwi"))]
+        with open(files[0], "rb") as f:
+            self.assertIn(b"wmm_my_model_chalk\0wmm_my_model_chalk_c\0", f.read())
+        for f in files:
+            os.remove(f)
+        scripts.write(p, m)  # a map from another computer: drawn again
+        self.assertTrue(all(map(os.path.exists, files)))
+
+    def test_curves_keep_their_shape_when_turned(self):
+        from waw_map_mcp import wallbuy
+        flat = wallbuy.sheet("chalk", 30, 16)
+        self.assertEqual(flat.materials(), {"chalk"})
+        self.assertEqual(sum(l.strip() == "(" for l in flat.lines), 3)
+        left = next(l.split() for l in flat.lines if l.split()[:2] == ["v", "-15"])
+        self.assertEqual(left[5], "0")  # seen from the front the picture starts on the left: not mirrored
+        points = [tuple(map(float, l.split()[1:4])) for l in wallbuy.turned(flat, 90, (100, 200, 50)).lines if l.strip().startswith("v ")]
+        self.assertEqual({p[0] for p in points}, {100})
+        self.assertEqual((min(p[1] for p in points), max(p[1] for p in points), min(p[2] for p in points), max(p[2] for p in points)), (185, 215, 42, 58))
 
     def test_scripts_alone_are_not_built_for_a_changed_map(self):
         self.do("new_map", map=N, starter=True)

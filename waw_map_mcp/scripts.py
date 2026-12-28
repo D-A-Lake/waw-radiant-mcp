@@ -2,6 +2,7 @@
 import hashlib
 import os
 
+from . import wallbuy
 from .config import in_game
 from .mapfile import MapError
 
@@ -50,6 +51,8 @@ def content(mapfile, options):
     for p in models:
         if p in by_prefab:
             weapons.setdefault(by_prefab[p], False)
+    for g in wallbuy.bought(mapfile):
+        weapons.setdefault(g["weapon"], False)
     if any(p.endswith("vending_weapon_upgrade.map") for p in models):
         for w in list(weapons):
             if weapon_exists(w + "_upgraded"):
@@ -63,6 +66,8 @@ def content(mapfile, options):
 def make(name, mapfile, options):
     weapons, perks = content(mapfile, options)
     powerups = options.get("powerups") or POWERUPS
+    guns = wallbuy.bought(mapfile)
+    before, after, function = wallbuy.script(name, guns, weapons)
     gsc = """// Written by waw-radiant-mcp. Change it as you like: a file changed by hand is no longer written over.
 #include common_scripts\\utility;
 #include maps\\_utility;
@@ -75,11 +80,11 @@ main()
 	// One mystery box: the game's script counts its uses only with several, and would send it away with nowhere to go.
 	level.chest_accessed = 0;
 	level.chest_min_move_usage = 1000000;
-
+%s
 	maps\\_zombiemode::main();
 	level thread power();
 	level thread views();
-}
+%s}
 
 // For the pictures of play_map: visits places given on the command line. Does nothing in a normal game.
 views()
@@ -134,7 +139,7 @@ power()
 	}
 }
 """ % ("\n".join('\tmaps\\_zombiemode_weapons::include_zombie_weapon( "%s", %s );' % (w, "true" if b else "false") for w, b in sorted(weapons.items())),
-       "\n".join('\tmaps\\_zombiemode_powerups::include_zombie_powerup( "%s" );' % p for p in powerups))
+       "\n".join('\tmaps\\_zombiemode_powerups::include_zombie_powerup( "%s" );' % p for p in powerups), before, after) + function
     csc = """// Written by waw-radiant-mcp.
 #include clientscripts\\_utility;
 
@@ -160,7 +165,9 @@ main()
         zone += ["material,specialty_%s_zombies" % p for p in ("juggernaut", "fastreload", "doubletap", "quickrevive")]
     zone += sorted({"xmodel," + e.get("model") for e in mapfile.entities if e.classname == "script_model" and e.get("model")[:1] not in ("", "*")})
     zone += options.get("zone_extra") or []
-    return {"gsc": gsc, "csc": csc, "zone": "\n".join(zone) + "\n", "patch": "\n".join(["// Written by waw-radiant-mcp"] + patch()) + "\n"}
+    if guns:
+        zone.insert(zone.index("localize,zombie") + 1, "localize," + name)
+    return {"gsc": gsc, "csc": csc, **({"str": wallbuy.texts(name, guns, weapons)} if guns else {}), "zone": "\n".join(zone) + "\n", "patch": "\n".join(["// Written by waw-radiant-mcp"] + patch()) + "\n"}
 
 
 def digest(text):
@@ -169,6 +176,7 @@ def digest(text):
 
 def write(project, mapfile):
     """Writes the files that differ. One that was changed by hand stays; its name is returned."""
+    wallbuy.redraw(mapfile)
     kept = []
     written = project.notes.setdefault("written", {})
     for kind, text in make(project.name, mapfile, project.notes["options"]).items():

@@ -194,9 +194,13 @@ def add_perk(map, perk, room, side, offset=0):
     return change(map, "%s in %s" % (perk, room), lambda p, m: kit.add_perk(m, p.notes, perk, room, side, offset) and None)
 
 
-@tool("A weapon to buy, drawn on a wall (find_assets wall_weapon).", {"map": MAP, "weapon": STR, "room": STR, "side": SIDE, "offset": OFFSET, "height": NUM}, ["map", "weapon", "room", "side"])
-def add_wall_weapon(map, weapon, room, side, offset=0, height=52):
-    return change(map, "%s in %s" % (weapon, room), lambda p, m: kit.add_wall_weapon(m, p.notes, weapon, room, side, offset, height) and None)
+@tool("A gun to buy from a wall: any weapon of find_assets weapon, also one the person made (its file in raw/weapons/sp, its converted models in raw). With weapon and place alone, a gun of find_assets wall_weapon is the game's own, with the game's price. Ammo is sold there too, and the prompt is written for it.",
+      {"map": MAP, "weapon": STR, "room": STR, "side": SIDE, "offset": OFFSET, "height": NUM, "cost": described(INT, "Points, a multiple of 10. Needed for guns the game has no price for"),
+       "ammo_cost": described(INT, "Half the cost if left out"), "title": described(STR, "Name in the prompt; the weapon's own if left out"),
+       "outline": described(STR, "Usually left out: guns the game has a chalk outline for get that, all others one drawn from their model. draw: always draw it from the model; own: the game's; gun: no chalk, the gun itself hangs there; or a chalk material: mtl_anygun_chalk is a question mark")},
+      ["map", "weapon", "room", "side"])
+def add_wall_weapon(map, weapon, room, side, offset=0, height=52, cost=None, ammo_cost=None, title=None, outline=None):
+    return change(map, "%s in %s" % (weapon, room), lambda p, m: kit.add_wall_weapon(m, p.notes, weapon, room, side, offset, height, cost, ammo_cost, title, outline))
 
 
 @tool("A switch at a wall that turns on the power for the perk machines.", {"map": MAP, "room": STR, "side": SIDE, "offset": OFFSET}, ["map", "room", "side"])

@@ -93,6 +93,18 @@ Claude asks before it opens the game or the tools' game window. Finished maps ar
   it started. With `views` it visits places in the map, can buy doors there, and takes a picture of each.
 - The compilers report success even for broken maps, so their output is read instead.
 
+## Guns on walls
+
+`add_wall_weapon` sells any gun from a wall, with your price, ammo price and name in the prompt. 21 guns have a chalk
+outline in the game. For every other gun one is drawn automatically from its model: the tool traces the gun from the
+side, runs a rounded line around it and gives it a chalk grain. The picture is made on your computer and stored as
+`raw/images/wmm_<model>_chalk_c.iwi`.
+
+This also works for guns of your own: put the weapon file into `raw/weapons/sp` and its converted models into `raw`,
+then ask for it by its file name. Making the model itself is a job for Maya or Blender and the tools' Asset Manager. The
+barrel must point along the model's x axis, as in the game's guns. If a model cannot be read, the gun itself hangs on
+the wall instead.
+
 ## Limits
 
 - Rooms are boxes. Slopes, curves and terrain have to be made in Radiant.
@@ -114,7 +126,10 @@ Pack-a-Punch all sell what they should without script errors; zombies come throu
 the player, and come to the windows behind a bought door; paths and reflections are built. Every `.map` file of the mod tools under 3 MB (383) is read and written
 back with the same content.
 
-Not tried yet: the other three perks, power-ups, more than one player, later rounds, `full_light`, and listening to the sounds.
+Also tried: wall guns at a price of one's own, with a drawn outline, the game's outline or the gun itself on the wall,
+and a gun the game does not know (a copy of an official weapon file under a new name, not a new model).
+
+Not tried yet: buying ammo from those walls, the other three perks, power-ups, more than one player, later rounds, `full_light`, and listening to the sounds.
 
 Tried with Claude Code: asked in plain words for three rooms with two doors, Claude made the map with these tools alone,
 tested it in the game, moved a machine that stood in front of a window and tested again. That took 7 minutes. Placing
